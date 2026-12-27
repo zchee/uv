@@ -105,7 +105,7 @@ jobs:
 
       - name: Build
         # Checkout resets every mtime; compare checksums so that cached crates still count as fresh.
-        run: cargo build --locked --profile no-debug-nightly -Z checksum-freshness --bin uv --bin uvx
+        run: cargo build --verbose --locked --profile no-debug-nightly -Z checksum-freshness --bin uv --bin uvx
 
       - name: Verify
         run: |
