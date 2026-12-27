@@ -1,0 +1,116 @@
+name: Sync upstream
+
+# Merges astral-sh/uv main into this branch and publishes a macOS binary of the result.
+# Upstream deletes its own development binaries after one day.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-upstream-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream
+    if: github.repository == 'zchee/uv'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+      build: ${{ steps.artifact.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Merge
+        id: merge
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/astral-sh/uv.git main
+          upstream="$(git rev-parse FETCH_HEAD)"
+
+          if git merge-base --is-ancestor "${upstream}" HEAD; then
+            echo "Already contains ${upstream}"
+          else
+            git merge --no-ff --no-commit "${upstream}" || true
+            git rev-parse --verify --quiet MERGE_HEAD
+
+            # Always keep this branch's workflows. Upstream's need runners the fork does not have,
+            # and GITHUB_TOKEN is not allowed to push changes to workflow files.
+            git rm -rq --cached --ignore-unmatch .github/workflows
+            rm -rf .github/workflows
+            git checkout HEAD -- .github/workflows
+
+            if [ -n "$(git ls-files --unmerged)" ]; then
+              echo "::error::Merging ${upstream} conflicts outside .github/workflows; resolve it by hand"
+              git diff --name-only --diff-filter=U
+              exit 1
+            fi
+            git commit -m "Merge astral-sh/uv main (${upstream:0:9})"
+            git push origin "HEAD:refs/heads/${BRANCH}"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >>"${GITHUB_OUTPUT}"
+
+      # Checking for the artifact, not for a new merge, retries a build that failed earlier.
+      - name: Check for an existing binary
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.merge.outputs.sha }}
+        run: |
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=uv-macos-aarch64-${SHA}" \
+            --jq '[.artifacts[] | select(.expired | not)] | length')"
+          if [ "${count}" -eq 0 ]; then build=true; else build=false; fi
+          echo "build=${build}" >>"${GITHUB_OUTPUT}"
+
+  build-macos-aarch64:
+    name: Build macOS aarch64
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      RUSTC_BOOTSTRAP: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --locked --profile no-debug-nightly --bin uv --bin uvx
+
+      - name: Verify
+        run: |
+          test "$(lipo -archs target/no-debug-nightly/uv)" = arm64
+          target/no-debug-nightly/uv --version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: uv-macos-aarch64-${{ needs.sync.outputs.sha }}
+          path: |
+            target/no-debug-nightly/uv
+            target/no-debug-nightly/uvx
+          if-no-files-found: error
+          retention-days: 90
