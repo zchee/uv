@@ -98,7 +98,7 @@ jobs:
 
       # Upstream's own cache also restores the timestamps of build inputs. Swatinem/rust-cache does not,
       # and Cargo then rebuilds every workspace crate. It has no major version tag to pin.
-      - uses: astral-sh/github-actions/rust-workspace-cache@2026.12.19.1
+      - uses: astral-sh/github-actions/rust-workspace-cache@2026.12.21
         with:
           profile: no-debug-nightly
           cache-bin: "false"
