@@ -96,11 +96,11 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install --profile minimal
 
-      # Upstream merges usually touch a few crates, so keep the compiled workspace crates as well.
-      - uses: Swatinem/rust-cache@v2
+      # Upstream's own cache also restores the timestamps of build inputs. Swatinem/rust-cache does not,
+      # and Cargo then rebuilds every workspace crate. It has no major version tag to pin.
+      - uses: astral-sh/github-actions/rust-workspace-cache@2026.12.19.1
         with:
-          prefix-key: v1-workspace
-          cache-workspace-crates: "true"
+          profile: no-debug-nightly
           cache-bin: "false"
 
       - name: Build
