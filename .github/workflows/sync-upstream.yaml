@@ -77,8 +77,8 @@ jobs:
           if [ "${count}" -eq 0 ]; then build=true; else build=false; fi
           echo "build=${build}" >>"${GITHUB_OUTPUT}"
 
-  build-macos-aarch64:
-    name: Build macOS aarch64
+  build-dev-binaries:
+    name: build-dev-binaries / macos aarch64
     needs: sync
     if: needs.sync.outputs.build == 'true'
     runs-on: xcode-27
@@ -96,10 +96,16 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      # Upstream merges usually touch a few crates, so keep the compiled workspace crates as well.
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-workspace
+          cache-workspace-crates: "true"
+          cache-bin: "false"
 
       - name: Build
-        run: cargo build --locked --profile no-debug-nightly --bin uv --bin uvx
+        # Checkout resets every mtime; compare checksums so that cached crates still count as fresh.
+        run: cargo build --locked --profile no-debug-nightly -Z checksum-freshness --bin uv --bin uvx
 
       - name: Verify
         run: |
@@ -113,4 +119,5 @@ jobs:
             target/no-debug-nightly/uv
             target/no-debug-nightly/uvx
           if-no-files-found: error
+          overwrite: true
           retention-days: 90
