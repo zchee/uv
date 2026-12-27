@@ -104,7 +104,7 @@ impl CacheEntry {
 
     /// Acquire the [`CacheEntry`] as an exclusive lock.
     pub async fn lock(&self) -> Result<LockedFile, Error> {
-        fs_err::create_dir_all(self.dir())?;
+        fs_err::tokio::create_dir_all(self.dir()).await?;
         Ok(LockedFile::acquire(
             self.path(),
             LockedFileMode::Exclusive,
@@ -138,7 +138,7 @@ impl CacheShard {
 
     /// Acquire the cache entry as an exclusive lock.
     pub async fn lock(&self) -> Result<LockedFile, Error> {
-        fs_err::create_dir_all(self.as_ref())?;
+        fs_err::tokio::create_dir_all(self.as_ref()).await?;
         Ok(LockedFile::acquire(
             self.join(".lock"),
             LockedFileMode::Exclusive,
@@ -914,7 +914,13 @@ impl CacheCleanup {
         }
 
         summary += self.prune_archive_metadata()?;
-        summary += self.prune_archive_files()?;
+        summary += if ci {
+            // The wheels we keep in CI live in the source distribution cache. Removing
+            // the shared files leaves the hardlinks in installed environments intact.
+            self.remove_path(self.bucket(CacheBucket::Files))
+        } else {
+            self.prune_archive_files()
+        }?;
 
         Ok(summary)
     }
