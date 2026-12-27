@@ -96,16 +96,33 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install --profile minimal
 
-      # Upstream's own cache also restores the timestamps of build inputs. Swatinem/rust-cache does not,
-      # and Cargo then rebuilds every workspace crate. It has no major version tag to pin.
-      - uses: astral-sh/github-actions/rust-workspace-cache@2026.12.21
+      - uses: Swatinem/rust-cache@v2
         with:
-          profile: no-debug-nightly
+          prefix-key: v2-workspace
+          cache-workspace-crates: "true"
           cache-bin: "false"
+          cache-directories: ${{ runner.temp }}/last-build
+
+      # Cargo rebuilds a workspace crate when a source is newer than the cached build, and checkout makes
+      # every file new. Age all files, then touch those that differ from the commit the cache was built from.
+      # If that commit is unknown, everything stays new and is rebuilt.
+      - name: Mark unchanged sources as old
+        run: |
+          base="$(cat "${RUNNER_TEMP}/last-build/commit" 2>/dev/null || true)"
+          if [ -n "${base}" ] && git fetch --quiet --depth=1 origin "${base}"; then
+            { git ls-files -z; git ls-tree -rdz --name-only HEAD; } | xargs -0 touch -h -t 200001010000
+            git diff --name-only --no-renames -z "${base}" HEAD | while IFS= read -r -d '' path; do
+              dir="$(dirname "${path}")"
+              if [ -e "${path}" ]; then touch -h "${path}"; fi
+              if [ -d "${dir}" ]; then touch "${dir}"; fi
+            done
+          fi
 
       - name: Build
-        # Checkout resets every mtime; compare checksums so that cached crates still count as fresh.
-        run: cargo build --verbose --locked --profile no-debug-nightly -Z checksum-freshness --bin uv --bin uvx
+        run: |
+          cargo build --locked --profile no-debug-nightly --bin uv --bin uvx
+          mkdir -p "${RUNNER_TEMP}/last-build"
+          git rev-parse HEAD >"${RUNNER_TEMP}/last-build/commit"
 
       - name: Verify
         run: |
